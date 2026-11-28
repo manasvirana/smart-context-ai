@@ -36,6 +36,9 @@ secrets/
 data/
 uploads/
 
+# Python
+__pycache__/
+
 # Logs and OS junk
 *.log
 .DS_Store
