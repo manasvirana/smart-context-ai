@@ -65,7 +65,7 @@ public class DocumentService {
                                 doc.getContentType(),
                                 true
                         )))
-                        .thenReturn(toStatusDto(withStatus(doc, DocumentStatus.ACCEPTED))));
+                        .thenReturn(toStatusDto(asAccepted(doc))));
     }
 
     public Mono<Void> delete(UUID id) {
@@ -82,8 +82,9 @@ public class DocumentService {
                         .then());
     }
 
-    private Document withStatus(Document doc, DocumentStatus status) {
-        doc.setStatus(status);
+    private Document asAccepted(Document doc) {
+        doc.setStatus(DocumentStatus.ACCEPTED);
+        doc.setFailureReason(null);
         return doc;
     }
 
