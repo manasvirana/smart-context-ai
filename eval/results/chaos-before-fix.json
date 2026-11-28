@@ -1,0 +1,16 @@
+{
+ "label": "before-fix",
+ "date": "2026-11-28T13:37:58+00:00",
+ "commit": "64a081e",
+ "kills": 5,
+ "chunksPerDocument": 1000,
+ "seconds": 416,
+ "appArgs": [],
+ "documents": 20,
+ "ready": 15,
+ "stuckProcessing": 5,
+ "stillAccepted": 0,
+ "failed": 0,
+ "duplicateChunks": 0,
+ "wrongChunkCount": 0
+}
