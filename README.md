@@ -43,7 +43,23 @@ Measured on [SciFact](https://github.com/allenai/scifact) as distributed by [BEI
 
 **The fix.** Match any word and rank by `ts_rank`. The cost is latency, because far more rows now match and have to be ranked. The development set agrees with the test set (Recall@5 0.666).
 
-Vector and hybrid search can be measured with the same script, but have not been measured yet.
+### Keyword, vector and hybrid search
+
+The same 300 test queries, after the keyword fix.
+
+| Mode | Recall@5 (95% interval) | Recall@10 | MRR@10 | Search p50 / p95 |
+| --- | --- | --- | --- | --- |
+| Keyword | 0.662 (0.614 to 0.714) | 0.732 | 0.566 | 94 / 259 ms |
+| Vector | **0.778** (0.732 to 0.824) | 0.851 | 0.679 | 22 / 61 ms |
+| Hybrid | 0.772 (0.723 to 0.818) | 0.855 | 0.680 | 112 / 295 ms |
+
+- **Vector search beats keyword search.** Recall@5 is 0.116 higher (95% paired bootstrap interval 0.062 to 0.168).
+- **Hybrid does not beat vector search on this data.** The Recall@5 difference is -0.006 (-0.045 to +0.034), Recall@10 and MRR@10 are also within noise, and its search step is slower. The 809 development queries agree: Recall@5 is 0.666 for keyword, 0.804 for vector and 0.792 for hybrid.
+- **Search time excludes embedding the query.** Vector and hybrid also need an OpenAI call for each new query, about 470 ms at the median in this run. Keyword search needs none.
+
+`/v1/ask` still uses hybrid search. A likely reason it adds nothing is that the fusion gives the weaker keyword list the same weight as the vector list; that has not been tested.
+
+To compare the modes of a saved run query by query: `python eval/compare.py eval/results/retrieval-modes-test.json`
 
 <details>
 <summary>Terminal output</summary>
@@ -57,6 +73,10 @@ Keyword search before and after (the `-modified` marker on one baseline run came
 
 ![Keyword search before the fix](docs/images/keyword-search-before.png)
 ![Keyword search after the fix](docs/images/keyword-search-after.png)
+
+Keyword, vector and hybrid search on the test and development queries:
+
+![Keyword, vector and hybrid search](docs/images/retrieval-modes.png)
 
 </details>
 
@@ -183,7 +203,7 @@ event:citation
 data:[{"chunkId":"...","documentId":"...","filename":"notes.txt","chunkIndex":0,"score":0.0328}]
 
 event:token
-data:Kafka
+data:{"text":"Kafka"}
 
 event:done
 data:ok
@@ -205,7 +225,7 @@ data:ok
 - `documentIds` is optional. Omit it or send `[]` to search every document.
 - Supported file types: `.pdf`, `.txt`, `.md`, `.log`, `.java`, `.py`, `.js`, `.ts`, `.json`.
 - Search body: `query`, `mode` (`vector`, `keyword` or `hybrid`, the default), `documentIds`, and `topK` (1 to 20, default 10). The response has `mode`, `embeddingMs`, `searchMs` and `results`. `vector` and `hybrid` need an OpenAI key.
-- Ask SSE events: `status`, `citation` (chunk id, document id, filename, chunk index, score), `token`, `done`. Failures such as an empty query or a missing OpenAI key arrive as an `error` event on a 200 response. When nothing relevant exists, `done` carries `insufficient-context`.
+- Ask SSE events: `status`, `citation` (chunk id, document id, filename, chunk index, score), `token`, `done`. Each `token` is JSON, `{"text": "..."}`, so spaces and line breaks survive the SSE format; join the `text` values to build the answer. Failures such as an empty query or a missing OpenAI key arrive as an `error` event on a 200 response. When nothing relevant exists, `done` carries `insufficient-context`.
 
 Errors from the REST endpoints use `{"error": "..."}`:
 
@@ -316,7 +336,10 @@ eval/                              retrieval evaluation, crash test and their re
 
 - **Documents can stay `ACCEPTED`.** If Kafka is unavailable during upload, or the database stays down through all retries, the message is lost and the document needs a reindex. There is no outbox or dead-letter topic.
 - **Keyword latency.** Matching any word raised p95 search latency from 7 ms to 272 ms on 9,189 chunks, and it will grow with the corpus.
-- **Retrieval is only partly measured.** Vector and hybrid search, answer quality and ingest throughput have no benchmark yet.
+- **Hybrid adds nothing measurable yet.** On SciFact it ties vector search at a higher search latency. Exact-term lookups such as names or error codes are not benchmarked.
+- **Answer quality is not measured.** The benchmarks cover retrieval, not whether answers are correct.
+- **Citations show what was retrieved.** Every retrieved passage is cited, even when the answer is "I do not know".
+- **Sequential ingest.** One document is processed at a time; adding embeddings to the 5,183 SciFact documents took about 63 minutes.
 - **Single node.** Uploaded files live on local disk and Kafka runs as one broker, so this is a single-instance setup.
 - **Shared API keys.** Any valid key can read, reindex and delete every document; there is no per-user ownership.
 - **Simple chunking.** Fixed-size character windows rather than sentence or section boundaries.
@@ -325,26 +348,8 @@ eval/                              retrieval evaluation, crash test and their re
 
 ## Demo
 
-### Docker Compose
+### Streamed answer with citations
 
-<img width="1152" height="192" alt="image" src="https://github.com/user-attachments/assets/ae0eb5e7-72c9-4bb4-8123-9b394b33e09a" />
+Postman lists the newest event first, so read from the bottom up.
 
-### Health
-
-<img width="537" height="188" alt="image" src="https://github.com/user-attachments/assets/8758f882-2341-4479-9172-bf3f51696f3f" />
-
-### Upload (ACCEPTED)
-
-<img width="807" height="620" alt="image" src="https://github.com/user-attachments/assets/6ea6c1db-fdbe-4a68-9924-59785d16f8cd" />
-
-### Document status (READY)
-
-<img width="610" height="246" alt="image" src="https://github.com/user-attachments/assets/2dca970b-6abc-4902-ba9e-9977c3dc2c3d" />
-
-### Citations
-
-<img width="630" height="287" alt="image" src="https://github.com/user-attachments/assets/3f14b958-104d-4986-9d78-3fb7dff08a55" />
-
-### Metrics
-
-<img width="944" height="384" alt="image" src="https://github.com/user-attachments/assets/6fbdc164-68e3-44df-aef7-d5bb8c5144db" />
+![Streamed answer with citations](docs/images/ask-stream.png)
