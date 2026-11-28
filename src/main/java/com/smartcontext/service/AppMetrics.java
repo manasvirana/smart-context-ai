@@ -25,6 +25,10 @@ public class AppMetrics {
         counter("smartcontext.ingest", "result", "skipped").increment();
     }
 
+    public void ingestRecovered() {
+        counter("smartcontext.ingest", "result", "recovered").increment();
+    }
+
     public void retrieval(String mode) {
         counter("smartcontext.retrieval", "mode", mode).increment();
     }

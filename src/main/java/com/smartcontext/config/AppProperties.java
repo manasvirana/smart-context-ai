@@ -15,6 +15,41 @@ public class AppProperties {
     private final Security security = new Security();
     private final RateLimit rateLimit = new RateLimit();
     private final Cache cache = new Cache();
+    private final Ingest ingest = new Ingest();
+
+    public Ingest getIngest() {
+        return ingest;
+    }
+
+    public static class Ingest {
+        private Duration lease = Duration.ofSeconds(60);
+        private Duration recoveryInterval = Duration.ofSeconds(15);
+        private int maxAttempts = 10;
+
+        public Duration getLease() {
+            return lease;
+        }
+
+        public void setLease(Duration lease) {
+            this.lease = lease;
+        }
+
+        public Duration getRecoveryInterval() {
+            return recoveryInterval;
+        }
+
+        public void setRecoveryInterval(Duration recoveryInterval) {
+            this.recoveryInterval = recoveryInterval;
+        }
+
+        public int getMaxAttempts() {
+            return maxAttempts;
+        }
+
+        public void setMaxAttempts(int maxAttempts) {
+            this.maxAttempts = maxAttempts;
+        }
+    }
 
     public String getUploadDir() {
         return uploadDir;

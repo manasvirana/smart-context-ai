@@ -2,10 +2,11 @@ package com.smartcontext.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartcontext.dto.DocumentUploadedEvent;
-import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
@@ -37,7 +38,7 @@ public class IngestConsumer {
         this.objectMapper = objectMapper;
     }
 
-    @PostConstruct
+    @EventListener(ApplicationReadyEvent.class)
     public void start() {
         subscription = Flux.defer(() -> KafkaReceiver.create(receiverOptions).receive())
                 .concatMap(this::process)

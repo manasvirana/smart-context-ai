@@ -2,12 +2,12 @@ package com.smartcontext.service;
 
 import com.smartcontext.config.AppProperties;
 import com.smartcontext.dto.DocumentUploadedEvent;
-import com.smartcontext.model.DocumentStatus;
 import com.smartcontext.repository.ChunkRepository;
 import com.smartcontext.repository.DocumentRepository;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.reactive.TransactionalOperator;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
@@ -27,6 +27,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class IngestServiceTest {
@@ -40,18 +41,25 @@ class IngestServiceTest {
     private UUID id;
 
     @BeforeEach
+    @SuppressWarnings("unchecked")
     void setUp() {
         documents = mock(DocumentRepository.class);
         chunks = mock(ChunkRepository.class);
         parser = mock(DocumentParserService.class);
         openAi = mock(OpenAiService.class);
+        TransactionalOperator transactions = mock(TransactionalOperator.class);
         properties = new AppProperties();
         properties.getOpenai().setApiKey("sk-test");
         id = UUID.randomUUID();
-        service = new IngestService(documents, chunks, parser, openAi, properties, new AppMetrics(new SimpleMeterRegistry()));
+        service = new IngestService(documents, chunks, parser, openAi, properties,
+                new AppMetrics(new SimpleMeterRegistry()), transactions);
 
-        when(documents.claimForProcessing(id, false)).thenReturn(Mono.just(true));
-        when(documents.updateStatus(any(), any(), any(), any())).thenReturn(Mono.empty());
+        when(transactions.transactional(any(Mono.class))).thenAnswer(call -> call.getArgument(0));
+        when(documents.claimForProcessing(eq(id), eq(false), any())).thenReturn(Mono.just(1));
+        when(documents.markEmbedding(any(), anyInt(), anyInt())).thenReturn(Mono.just(true));
+        when(documents.markReady(any(), anyInt(), any(), anyInt())).thenReturn(Mono.just(true));
+        when(documents.markFailed(any(), anyInt(), any())).thenReturn(Mono.just(true));
+        when(documents.heartbeat(any(), anyInt())).thenReturn(Mono.empty());
         when(parser.extractText(any(), any(), any())).thenReturn(Mono.just("text"));
         when(parser.chunk(any(), anyInt(), anyInt())).thenReturn(List.of("one", "two"));
         when(chunks.deleteByDocumentId(id)).thenReturn(Mono.empty());
@@ -64,9 +72,9 @@ class IngestServiceTest {
 
         StepVerifier.create(service.handle(event())).verifyComplete();
 
-        verify(documents).updateStatus(
+        verify(documents).markReady(
                 eq(id),
-                eq(DocumentStatus.READY),
+                eq(1),
                 argThat((String warning) -> warning != null && warning.contains("keyword search only")),
                 eq(2)
         );
@@ -79,7 +87,7 @@ class IngestServiceTest {
 
         StepVerifier.create(service.handle(event())).verifyComplete();
 
-        verify(documents).updateStatus(eq(id), eq(DocumentStatus.READY), isNull(), eq(2));
+        verify(documents).markReady(eq(id), eq(1), isNull(), eq(2));
     }
 
     @Test
@@ -89,7 +97,43 @@ class IngestServiceTest {
         StepVerifier.create(service.handle(event())).verifyComplete();
 
         verify(openAi, never()).embed(any());
-        verify(documents).updateStatus(eq(id), eq(DocumentStatus.READY), isNull(), eq(2));
+        verify(documents).markReady(eq(id), eq(1), isNull(), eq(2));
+    }
+
+    @Test
+    void skipsWhenAnotherAttemptHoldsTheDocument() {
+        when(documents.claimForProcessing(eq(id), eq(false), any())).thenReturn(Mono.empty());
+
+        StepVerifier.create(service.handle(event())).verifyComplete();
+
+        verifyNoInteractions(parser, chunks);
+    }
+
+    @Test
+    void supersededAttemptLeavesTheDocumentAlone() {
+        properties.getOpenai().setApiKey("");
+        when(documents.markReady(any(), anyInt(), any(), anyInt())).thenReturn(Mono.just(false));
+
+        StepVerifier.create(service.handle(event())).verifyComplete();
+
+        verify(documents, times(1)).markReady(any(), anyInt(), any(), anyInt());
+        verify(documents, never()).markFailed(any(), anyInt(), any());
+    }
+
+    @Test
+    void sendsHeartbeatsWhileProcessingAndStopsAfterwards() {
+        properties.getOpenai().setApiKey("");
+        properties.getIngest().setLease(Duration.ofSeconds(30));
+
+        StepVerifier.withVirtualTime(() -> {
+                    when(parser.extractText(any(), any(), any()))
+                            .thenReturn(Mono.delay(Duration.ofSeconds(25)).thenReturn("text"));
+                    return service.handle(event());
+                })
+                .thenAwait(Duration.ofMinutes(5))
+                .verifyComplete();
+
+        verify(documents, times(2)).heartbeat(id, 1);
     }
 
     @Test
@@ -99,11 +143,10 @@ class IngestServiceTest {
         StepVerifier.create(service.handle(event())).verifyComplete();
 
         assertEquals(1, attempts.get());
-        verify(documents).updateStatus(
+        verify(documents).markFailed(
                 eq(id),
-                eq(DocumentStatus.FAILED),
-                argThat((String reason) -> reason != null && reason.startsWith("could not read the file")),
-                isNull()
+                eq(1),
+                argThat((String reason) -> reason != null && reason.startsWith("could not read the file"))
         );
     }
 
@@ -116,7 +159,7 @@ class IngestServiceTest {
                 .verifyComplete();
 
         assertEquals(4, attempts.get());
-        verify(documents).updateStatus(eq(id), eq(DocumentStatus.FAILED), eq("processing failed; reindex to retry"), isNull());
+        verify(documents).markFailed(id, 1, "processing failed; reindex to retry");
     }
 
     @Test
@@ -125,7 +168,7 @@ class IngestServiceTest {
 
         StepVerifier.create(service.handle(event())).verifyComplete();
 
-        verify(documents).updateStatus(eq(id), eq(DocumentStatus.FAILED), eq("no text in file"), isNull());
+        verify(documents).markFailed(id, 1, "no text in file");
     }
 
     private AtomicInteger countingParserFailure(Throwable error) {

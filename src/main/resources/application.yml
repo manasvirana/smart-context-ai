@@ -59,3 +59,7 @@ app:
     requests-per-minute: 60
   cache:
     embedding-ttl: 24h
+  ingest:
+    lease: 60s
+    recovery-interval: 15s
+    max-attempts: 10
