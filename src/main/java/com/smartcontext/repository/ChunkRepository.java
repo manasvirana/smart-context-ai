@@ -13,6 +13,9 @@ import java.util.stream.Collectors;
 @Repository
 public class ChunkRepository {
 
+    private static final String ANY_WORD_QUERY =
+            "CAST(replace(CAST(plainto_tsquery('english', :query) AS text), '&', '|') AS tsquery)";
+
     private final DatabaseClient db;
 
     public ChunkRepository(DatabaseClient db) {
@@ -53,15 +56,19 @@ public class ChunkRepository {
         boolean filter = documentIds != null && !documentIds.isEmpty();
         String sql = """
                 SELECT c.id, c.document_id, c.chunk_index, c.content, d.original_filename,
-                       ts_rank(c.content_tsv, plainto_tsquery('english', :query)) AS score
+                       ts_rank(c.content_tsv, %s) AS score
                 FROM chunks c
                 JOIN documents d ON d.id = c.document_id
-                WHERE c.content_tsv @@ plainto_tsquery('english', :query)
+                WHERE c.content_tsv @@ %s
                 AND d.status = 'READY'
                 %s
                 ORDER BY score DESC, d.original_filename, c.chunk_index
                 LIMIT :topK
-                """.formatted(filter ? "AND c.document_id = ANY(CAST(:docIds AS uuid[]))" : "");
+                """.formatted(
+                        ANY_WORD_QUERY,
+                        ANY_WORD_QUERY,
+                        filter ? "AND c.document_id = ANY(CAST(:docIds AS uuid[]))" : ""
+                );
         var spec = db.sql(sql).bind("query", query).bind("topK", topK);
         if (filter) {
             spec = spec.bind("docIds", pgArray(documentIds));
@@ -108,10 +115,10 @@ public class ChunkRepository {
                     LIMIT 20
                 ),
                 kw AS (
-                    SELECT c.id, ROW_NUMBER() OVER (ORDER BY ts_rank(c.content_tsv, plainto_tsquery('english', :query)) DESC, d.original_filename, c.chunk_index) AS rank
+                    SELECT c.id, ROW_NUMBER() OVER (ORDER BY ts_rank(c.content_tsv, %s) DESC, d.original_filename, c.chunk_index) AS rank
                     FROM chunks c
                     JOIN documents d ON d.id = c.document_id
-                    WHERE c.content_tsv @@ plainto_tsquery('english', :query)
+                    WHERE c.content_tsv @@ %s
                     AND d.status = 'READY'
                     %s
                     ORDER BY rank
@@ -129,7 +136,7 @@ public class ChunkRepository {
                 JOIN documents d ON d.id = c.document_id
                 ORDER BY m.score DESC, d.original_filename, c.chunk_index
                 LIMIT :topK
-                """.formatted(doc, doc);
+                """.formatted(doc, ANY_WORD_QUERY, ANY_WORD_QUERY, doc);
         var spec = db.sql(sql).bind("emb", vectorLiteral).bind("query", query).bind("topK", topK);
         if (filter) {
             spec = spec.bind("docIds", pgArray(documentIds));

@@ -104,7 +104,8 @@ def git_revision():
     def run(*command):
         return subprocess.run(["git", *command], cwd=EVAL_DIR, capture_output=True, text=True).stdout.strip()
 
-    return run("rev-parse", "--short", "HEAD") + ("-modified" if run("status", "--porcelain") else "")
+    changes = run("status", "--porcelain", "--", ":/", ":(top,exclude)eval/results")
+    return run("rev-parse", "--short", "HEAD") + ("-modified" if changes else "")
 
 
 def table(summaries):
