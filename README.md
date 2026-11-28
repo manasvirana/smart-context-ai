@@ -4,7 +4,7 @@
 
 A document Q&A (RAG) backend with tested crash recovery and measured retrieval. Upload a PDF or text file and the API returns immediately while a Kafka worker parses, chunks and embeds it into Postgres. Search it by keyword, meaning or both, or ask a question and get citations followed by a streamed answer.
 
-**Java 21 · Spring WebFlux · Kafka · PostgreSQL + pgvector · Redis · OpenAI**
+**Java 21 · Spring WebFlux · Kafka · PostgreSQL + pgvector · Redis · OpenAI · Python (benchmarks and crash testing)**
 
 ## Results
 
