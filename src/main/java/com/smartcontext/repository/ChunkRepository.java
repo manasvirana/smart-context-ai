@@ -59,10 +59,35 @@ public class ChunkRepository {
                 WHERE c.content_tsv @@ plainto_tsquery('english', :query)
                 AND d.status = 'READY'
                 %s
-                ORDER BY score DESC
+                ORDER BY score DESC, d.original_filename, c.chunk_index
                 LIMIT :topK
                 """.formatted(filter ? "AND c.document_id = ANY(CAST(:docIds AS uuid[]))" : "");
         var spec = db.sql(sql).bind("query", query).bind("topK", topK);
+        if (filter) {
+            spec = spec.bind("docIds", pgArray(documentIds));
+        }
+        return spec.map(this::toChunk).all();
+    }
+
+    public Flux<Chunk> searchByVector(String vectorLiteral, int topK, List<UUID> documentIds) {
+        boolean filter = documentIds != null && !documentIds.isEmpty();
+        String sql = """
+                WITH vec AS (
+                    SELECT id, embedding <=> CAST(:emb AS vector) AS distance
+                    FROM chunks
+                    WHERE embedding IS NOT NULL
+                    AND document_id IN (SELECT id FROM documents WHERE status = 'READY')
+                    %s
+                    ORDER BY embedding <=> CAST(:emb AS vector)
+                    LIMIT :topK
+                )
+                SELECT c.id, c.document_id, c.chunk_index, c.content, d.original_filename, 1 - v.distance AS score
+                FROM vec v
+                JOIN chunks c ON c.id = v.id
+                JOIN documents d ON d.id = c.document_id
+                ORDER BY v.distance, d.original_filename, c.chunk_index
+                """.formatted(filter ? "AND document_id = ANY(CAST(:docIds AS uuid[]))" : "");
+        var spec = db.sql(sql).bind("emb", vectorLiteral).bind("topK", topK);
         if (filter) {
             spec = spec.bind("docIds", pgArray(documentIds));
         }
@@ -83,11 +108,13 @@ public class ChunkRepository {
                     LIMIT 20
                 ),
                 kw AS (
-                    SELECT id, ROW_NUMBER() OVER (ORDER BY ts_rank(content_tsv, plainto_tsquery('english', :query)) DESC) AS rank
-                    FROM chunks
-                    WHERE content_tsv @@ plainto_tsquery('english', :query)
-                    AND document_id IN (SELECT id FROM documents WHERE status = 'READY')
+                    SELECT c.id, ROW_NUMBER() OVER (ORDER BY ts_rank(c.content_tsv, plainto_tsquery('english', :query)) DESC, d.original_filename, c.chunk_index) AS rank
+                    FROM chunks c
+                    JOIN documents d ON d.id = c.document_id
+                    WHERE c.content_tsv @@ plainto_tsquery('english', :query)
+                    AND d.status = 'READY'
                     %s
+                    ORDER BY rank
                     LIMIT 20
                 ),
                 merged AS (
@@ -100,7 +127,7 @@ public class ChunkRepository {
                 FROM merged m
                 JOIN chunks c ON c.id = m.id
                 JOIN documents d ON d.id = c.document_id
-                ORDER BY m.score DESC
+                ORDER BY m.score DESC, d.original_filename, c.chunk_index
                 LIMIT :topK
                 """.formatted(doc, doc);
         var spec = db.sql(sql).bind("emb", vectorLiteral).bind("query", query).bind("topK", topK);
