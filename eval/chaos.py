@@ -5,6 +5,7 @@ import subprocess
 import time
 import urllib.error
 from datetime import datetime, timezone
+from pathlib import Path
 
 from common import EVAL_DIR, RESULTS_DIR, request
 from evaluate import git_revision
@@ -34,6 +35,13 @@ SELECT count(*),
 FROM documents
 """
 
+ACTIVE_SAVE = f"""
+SELECT count(*) FROM pg_stat_activity
+WHERE datname = '{DATABASE}'
+  AND query ILIKE '%INSERT INTO chunks%'
+  AND state_change > now() - interval '500 milliseconds'
+"""
+
 
 def compose(*command):
     done = subprocess.run(
@@ -56,10 +64,10 @@ def healthy():
         return False
 
 
-def start_app(topic, group, extra, log):
+def start_app(jar, topic, group, extra, log):
     database = f"127.0.0.1:5433/{DATABASE}"
     command = [
-        "java", "-jar", str(JAR),
+        "java", "-jar", str(jar),
         "--spring.profiles.active=eval",
         f"--server.port={PORT}",
         f"--spring.r2dbc.url=r2dbc:postgresql://{database}",
@@ -98,24 +106,12 @@ def upload_documents(count, chunks):
             raise SystemExit(f"upload failed: {status} {payload[:200]!r}")
 
 
-def chunks_in_progress():
-    rows = sql(
-        "SELECT d.id, count(c.id) FROM documents d JOIN chunks c ON c.document_id = d.id "
-        "WHERE d.status IN ('CHUNKING', 'EMBEDDING') GROUP BY d.id"
-    )
-    return {document: int(count) for document, count in rows}
-
-
-def wait_for_active_document():
-    previous = chunks_in_progress()
+def wait_for_active_save():
     deadline = time.monotonic() + SETTLE_SECONDS
     while time.monotonic() < deadline:
-        current = chunks_in_progress()
-        for document, count in current.items():
-            if count != previous.get(document, 0):
-                return document
-        previous = current
-    return None
+        if int(sql(ACTIVE_SAVE, "postgres")[0][0]) > 0:
+            return True
+    return False
 
 
 def snapshot():
@@ -144,9 +140,11 @@ def main():
     parser.add_argument("--chunks", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--app-arg", action="append", default=[])
+    parser.add_argument("--jar", type=Path, default=JAR)
     args = parser.parse_args()
 
-    if not JAR.exists():
+    jar = args.jar.resolve()
+    if not jar.exists():
         raise SystemExit("app jar not found; run: gradlew bootJar")
     if healthy():
         raise SystemExit(f"something is already running on port {PORT}")
@@ -162,20 +160,19 @@ def main():
     process = None
     with LOG.open("w", encoding="utf-8") as log:
         try:
-            process = start_app(topic, group, args.app_arg, log)
+            process = start_app(jar, topic, group, args.app_arg, log)
             upload_documents(args.documents, args.chunks)
             print(f"uploaded {args.documents} documents", flush=True)
             for attempt in range(1, args.kills + 1):
-                document = wait_for_active_document()
-                if document is None:
+                if not wait_for_active_save():
                     print("no document is being processed; stopping the kills early", flush=True)
                     break
                 time.sleep(delays.uniform(0, 1))
                 process.kill()
                 process.wait()
                 kills += 1
-                print(f"kill {attempt}/{args.kills} while processing {document[:8]}, restarting", flush=True)
-                process = start_app(topic, group, args.app_arg, log)
+                print(f"kill {attempt}/{args.kills} while chunks were being saved, restarting", flush=True)
+                process = start_app(jar, topic, group, args.app_arg, log)
             print("waiting for the remaining work to finish", flush=True)
             wait_until_settled()
             values = [int(value) for value in sql(INVARIANTS)[0]]
