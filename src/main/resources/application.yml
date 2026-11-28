@@ -8,6 +8,9 @@ spring:
     import: optional:file:.env[.properties]
   codec:
     max-in-memory-size: 20MB
+  webflux:
+    multipart:
+      max-disk-usage-per-part: 20MB
   r2dbc:
     url: r2dbc:postgresql://127.0.0.1:5433/smartcontext
     username: smartcontext
