@@ -12,6 +12,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -24,6 +25,9 @@ public class IngestService {
     private static final int CHUNK_SIZE = 1200;
     private static final int OVERLAP = 200;
     private static final String EMBEDDING_WARNING = "embeddings unavailable, keyword search only; reindex to retry";
+    private static final String NO_TEXT = "no text in file";
+    private static final String UNREADABLE_FILE = "could not read the file; it may be corrupt, password protected or not UTF-8 text";
+    private static final String PROCESSING_FAILED = "processing failed; reindex to retry";
 
     private final DocumentRepository documents;
     private final ChunkRepository chunks;
@@ -60,17 +64,31 @@ public class IngestService {
                     return process(event)
                             .retryWhen(Retry.backoff(3, Duration.ofSeconds(1))
                                     .maxBackoff(Duration.ofSeconds(8))
-                                    .filter(e -> !(e instanceof IllegalStateException))
-                                    .transientErrors(true))
+                                    .filter(e -> !isPermanent(e))
+                                    .transientErrors(true)
+                                    .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
                             .doOnSuccess(n -> metrics.ingestSuccess())
                             .then()
                             .onErrorResume(e -> {
                                 log.error("ingest failed for {}", id, e);
                                 metrics.ingestFailed();
-                                String msg = e.getMessage() == null ? "ingest failed" : e.getMessage();
-                                return documents.updateStatus(id, DocumentStatus.FAILED, msg, null);
+                                return documents.updateStatus(id, DocumentStatus.FAILED, failureReason(e), null);
                             });
                 });
+    }
+
+    private static boolean isPermanent(Throwable e) {
+        return e instanceof IllegalStateException || e instanceof IOException;
+    }
+
+    private static String failureReason(Throwable e) {
+        if (e instanceof IOException) {
+            return UNREADABLE_FILE;
+        }
+        if (NO_TEXT.equals(e.getMessage())) {
+            return NO_TEXT;
+        }
+        return PROCESSING_FAILED;
     }
 
     private Mono<Integer> process(DocumentUploadedEvent event) {
@@ -83,7 +101,7 @@ public class IngestService {
                 .flatMap(text -> {
                     List<String> pieces = parser.chunk(text, CHUNK_SIZE, OVERLAP);
                     if (pieces.isEmpty()) {
-                        return Mono.error(new IllegalStateException("no text in file"));
+                        return Mono.error(new IllegalStateException(NO_TEXT));
                     }
                     Mono<List<String>> vectors = properties.getOpenai().configured()
                             ? documents.updateStatus(id, DocumentStatus.EMBEDDING, null, pieces.size())
