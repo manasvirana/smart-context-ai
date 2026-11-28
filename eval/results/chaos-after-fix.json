@@ -1,0 +1,16 @@
+{
+ "label": "after-fix",
+ "date": "2026-11-28T14:03:04+00:00",
+ "commit": "59cdfe6",
+ "kills": 5,
+ "chunksPerDocument": 1000,
+ "seconds": 334,
+ "appArgs": [],
+ "documents": 20,
+ "ready": 20,
+ "stuckProcessing": 0,
+ "stillAccepted": 0,
+ "failed": 0,
+ "duplicateChunks": 0,
+ "wrongChunkCount": 0
+}
