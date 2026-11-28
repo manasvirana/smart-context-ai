@@ -75,13 +75,13 @@ public class AskService {
                 .flatMapMany(hits -> {
                     if (hits.isEmpty()) {
                         return Flux.just(
-                                sse("token", "I do not know. Nothing relevant was found in the documents."),
+                                token("I do not know. Nothing relevant was found in the documents."),
                                 sse("done", "insufficient-context")
                         );
                     }
                     Flux<ServerSentEvent<String>> answer = openAi.streamChat(SYSTEM, userPrompt(query, hits))
-                            .map(t -> sse("token", t))
-                            .onErrorResume(e -> Flux.just(sse("token",
+                            .map(this::token)
+                            .onErrorResume(e -> Flux.just(token(
                                     "OpenAI is rate-limited or unavailable. Retrieved passages:\n"
                                             + fallbackText(hits))));
                     return Flux.concat(
@@ -134,6 +134,10 @@ public class AskService {
         } catch (JsonProcessingException e) {
             return "[]";
         }
+    }
+
+    private ServerSentEvent<String> token(String text) {
+        return sse("token", objectMapper.createObjectNode().put("text", text).toString());
     }
 
     private ServerSentEvent<String> sse(String event, String data) {
